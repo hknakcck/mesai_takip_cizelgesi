@@ -1,0 +1,493 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no"/>
+<meta name="mobile-web-app-capable" content="yes"/>
+<meta name="apple-mobile-web-app-capable" content="yes"/>
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"/>
+<meta name="apple-mobile-web-app-title" content="Mesai Takip"/>
+<meta name="theme-color" content="#0f172a"/>
+<title>Mesai Takip</title>
+<script>
+const manifestData = {
+  name:"Mesai Takip",short_name:"Mesai",display:"standalone",
+  background_color:"#0f172a",theme_color:"#1e40af",orientation:"portrait",start_url:".",
+  icons:[
+    {src:"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 192 192'%3E%3Crect width='192' height='192' rx='32' fill='%231e40af'/%3E%3Ctext x='96' y='130' font-size='100' text-anchor='middle' fill='white'%3E%E2%8F%B0%3C/text%3E%3C/svg%3E",sizes:"192x192",type:"image/svg+xml"},
+    {src:"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512'%3E%3Crect width='512' height='512' rx='80' fill='%231e40af'/%3E%3Ctext x='256' y='360' font-size='280' text-anchor='middle' fill='white'%3E%E2%8F%B0%3C/text%3E%3C/svg%3E",sizes:"512x512",type:"image/svg+xml"}
+  ]
+};
+const mb=new Blob([JSON.stringify(manifestData)],{type:"application/json"});
+document.write('<link rel="manifest" href="'+URL.createObjectURL(mb)+'">');
+</script>
+<link rel="apple-touch-icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 192 192'%3E%3Crect width='192' height='192' rx='32' fill='%231e40af'/%3E%3Ctext x='96' y='130' font-size='100' text-anchor='middle' fill='white'%3E%E2%8F%B0%3C/text%3E%3C/svg%3E"/>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.5/babel.min.js"></script>
+<style>
+*{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent;}
+body{background:#0f172a;}
+@keyframes spin{to{transform:rotate(360deg);}}
+@keyframes fadeIn{from{opacity:0;transform:translateY(8px);}to{opacity:1;transform:translateY(0);}}
+input[type=number]::-webkit-inner-spin-button,
+input[type=number]::-webkit-outer-spin-button{-webkit-appearance:none;}
+input[type=number]{-moz-appearance:textfield;}
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script>
+const _w=console.warn.bind(console);
+console.warn=(...a)=>{if(a[0]&&a[0].includes&&a[0].includes('Babel'))return;_w(...a);};
+if('serviceWorker' in navigator){
+  const c=`self.addEventListener('install',e=>self.skipWaiting());self.addEventListener('fetch',e=>e.respondWith(fetch(e.request).catch(()=>new Response(''))));`;
+  navigator.serviceWorker.register(URL.createObjectURL(new Blob([c],{type:'text/javascript'}))).catch(()=>{});
+}
+</script>
+<script type="text/babel">
+const {useState,useMemo,useEffect,useCallback}=React;
+
+const VERI_KEY="mesai_veri";
+const AYAR_KEY="mesai_ayar";
+const VARSAYILAN={maas:57150,aylikGun:30,gunlukSaat:7.5,limit50:60.5,limit100:30};
+const TIPLER={
+  calismadam:{label:"Çalışmadım",renk:"#64748b",carpan:0},
+  yuzde50:   {label:"%50 Mesai", renk:"#f59e0b",carpan:1.5},
+  yuzde100:  {label:"%100 Mesai",renk:"#ef4444",carpan:2.0},
+};
+const TODAY=new Date();
+function pad(n){return String(n).padStart(2,"0");}
+const todayKey=`${TODAY.getFullYear()}-${pad(TODAY.getMonth()+1)}-${pad(TODAY.getDate())}`;
+function gunSay(y,m){return new Date(y,m+1,0).getDate();}
+function ilkGun(y,m){const d=new Date(y,m,1).getDay();return d===0?6:d-1;}
+function haftaSonu(y,m,d){const w=new Date(y,m,d).getDay();return w===0||w===6;}
+function fmt(n){return n.toLocaleString("tr-TR",{minimumFractionDigits:2,maximumFractionDigits:2});}
+function gKey(y,m,d){return `${y}-${pad(m+1)}-${pad(d)}`;}
+
+const navBtn={background:"#1e293b",border:"1.5px solid #334155",color:"#e2e8f0",borderRadius:10,width:38,height:38,fontSize:18,cursor:"pointer"};
+const saatBtn={width:38,height:38,background:"#0f172a",border:"1.5px solid #334155",color:"#e2e8f0",borderRadius:10,fontSize:20,cursor:"pointer",fontWeight:700};
+
+/* ===== AYARLAR EKRANI ===== */
+function AyarlarEkrani({ayar,onKaydet,onGeri}){
+  const [tmp,setTmp]=useState({...ayar});
+  const set=(k,v)=>setTmp(a=>({...a,[k]:v}));
+  const incr=(k,ad,mn,mx)=>setTmp(a=>({...a,[k]:Math.min(mx,parseFloat((a[k]+ad).toFixed(2)))}));
+  const decr=(k,ad,mn,mx)=>setTmp(a=>({...a,[k]:Math.max(mn,parseFloat((a[k]-ad).toFixed(2)))}));
+
+  const alanlar=[
+    {k:"maas",       label:"Aylık Maaş (₺)",           ad:50,  mn:1000,  mx:999999},
+    {k:"aylikGun",   label:"Aylık Gün Sayısı",          ad:1,   mn:20,    mx:31},
+    {k:"gunlukSaat", label:"Günlük Çalışma Saati",      ad:0.5, mn:1,     mx:12},
+    {k:"limit50",    label:"%50 Mesai Limiti (saat)",   ad:0.5, mn:1,     mx:300},
+    {k:"limit100",   label:"%100 Mesai Limiti (saat)",  ad:0.5, mn:1,     mx:300},
+  ];
+
+  const onizG=tmp.maas/tmp.aylikGun;
+  const onizS=onizG/tmp.gunlukSaat;
+
+  return(
+    <div style={{minHeight:"100vh",background:"linear-gradient(135deg,#0f172a,#1e293b)",fontFamily:"'Segoe UI',sans-serif",color:"#e2e8f0",paddingBottom:60}}>
+      <div style={{background:"linear-gradient(90deg,#1e40af,#0ea5e9)",padding:"24px 20px 20px"}}>
+        <div style={{maxWidth:500,margin:"0 auto",display:"flex",alignItems:"center",gap:14}}>
+          <button onClick={onGeri} style={{background:"#ffffff25",border:"none",color:"#fff",borderRadius:10,width:38,height:38,fontSize:20,cursor:"pointer",flexShrink:0}}>←</button>
+          <div>
+            <div style={{fontSize:10,letterSpacing:3,textTransform:"uppercase",opacity:.7}}>Yapılandırma</div>
+            <div style={{fontSize:20,fontWeight:800}}>⚙️ Ayarlar</div>
+          </div>
+        </div>
+      </div>
+
+      <div style={{maxWidth:500,margin:"0 auto",padding:"20px 16px"}}>
+        {alanlar.map(({k,label,ad,mn,mx})=>(
+          <div key={k} style={{background:"#1e293b",border:"1.5px solid #334155",borderRadius:14,padding:"16px",marginBottom:12}}>
+            <div style={{fontSize:13,fontWeight:700,color:"#e2e8f0",marginBottom:12}}>{label}</div>
+            <div style={{display:"flex",alignItems:"center",gap:10}}>
+              <button onClick={()=>decr(k,ad,mn,mx)}
+                style={{width:44,height:44,background:"#0f172a",border:"1.5px solid #475569",color:"#e2e8f0",borderRadius:10,fontSize:22,cursor:"pointer",fontWeight:700,flexShrink:0}}>−</button>
+              <input type="number" value={tmp[k]}
+                onChange={e=>set(k,parseFloat(e.target.value)||0)}
+                style={{flex:1,background:"#0f172a",border:"1.5px solid #475569",color:"#38bdf8",borderRadius:10,padding:"10px 8px",fontSize:20,fontWeight:900,textAlign:"center",width:"100%"}}/>
+              <button onClick={()=>incr(k,ad,mn,mx)}
+                style={{width:44,height:44,background:"#0f172a",border:"1.5px solid #475569",color:"#e2e8f0",borderRadius:10,fontSize:22,cursor:"pointer",fontWeight:700,flexShrink:0}}>+</button>
+            </div>
+          </div>
+        ))}
+
+        <div style={{background:"#1e293b",border:"1.5px solid #0ea5e944",borderRadius:14,padding:"16px",marginBottom:16}}>
+          <div style={{fontSize:10,color:"#64748b",letterSpacing:1,textTransform:"uppercase",marginBottom:12}}>📊 Önizleme</div>
+          <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:10}}>
+            {[
+              ["Günlük Maaş",fmt(onizG)+" ₺"],
+              ["Saatlik Ücret",fmt(onizS)+" ₺"],
+              ["%50 Mesai/Saat",fmt(onizS*1.5)+" ₺"],
+              ["%100 Mesai/Saat",fmt(onizS*2)+" ₺"],
+            ].map(([l,v])=>(
+              <div key={l} style={{background:"#0f172a",borderRadius:10,padding:"10px 12px"}}>
+                <div style={{fontSize:10,color:"#64748b"}}>{l}</div>
+                <div style={{fontSize:14,fontWeight:800,color:"#38bdf8",marginTop:3}}>{v}</div>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        <button onClick={()=>onKaydet(tmp)}
+          style={{width:"100%",padding:"15px",borderRadius:12,background:"linear-gradient(90deg,#1e40af,#0ea5e9)",color:"#fff",fontWeight:800,fontSize:16,border:"none",cursor:"pointer",marginBottom:10}}>
+          ✓ Kaydet
+        </button>
+        <button onClick={()=>setTmp({...VARSAYILAN})}
+          style={{width:"100%",padding:"12px",borderRadius:12,background:"transparent",color:"#64748b",fontWeight:700,fontSize:13,border:"1.5px solid #334155",cursor:"pointer"}}>
+          Varsayılana Sıfırla
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/* ===== ANA EKRAN ===== */
+function App(){
+  const [year,    setYear]   =useState(TODAY.getFullYear());
+  const [month,   setMonth]  =useState(TODAY.getMonth());
+  const [gunler,  setGunler] =useState({});
+  const [secili,  setSecili] =useState(null);
+  const [mSaat,   setMSaat]  =useState(8);
+  const [mTip,    setMTip]   =useState("yuzde50");
+  const [yukl,    setYukl]   =useState(true);
+  const [bildi,   setBildi]  =useState(null);
+  const [ayarlar, setAyarlar]=useState(VARSAYILAN);
+  const [ayarAc,  setAyarAc] =useState(false);
+
+  const MAAS         =ayarlar.maas;
+  const GUNLUK_MAAS  =MAAS/ayarlar.aylikGun;
+  const SAATLIK_UCRET=GUNLUK_MAAS/ayarlar.gunlukSaat;
+
+  useEffect(()=>{
+    try{
+      const v=localStorage.getItem(VERI_KEY);if(v)setGunler(JSON.parse(v));
+      const a=localStorage.getItem(AYAR_KEY);if(a)setAyarlar(JSON.parse(a));
+    }catch(e){}
+    setYukl(false);
+  },[]);
+
+  const kaydetLS=useCallback((yeni)=>{
+    try{localStorage.setItem(VERI_KEY,JSON.stringify(yeni));setBildi("ok");setTimeout(()=>setBildi(null),2000);}
+    catch(e){setBildi("err");setTimeout(()=>setBildi(null),3000);}
+  },[]);
+
+  function ayarlariKaydet(yeni){
+    setAyarlar(yeni);
+    localStorage.setItem(AYAR_KEY,JSON.stringify(yeni));
+    setBildi("ok");setTimeout(()=>setBildi(null),2000);
+    setAyarAc(false);
+  }
+
+  const daysInMonth=gunSay(year,month);
+  const startOffset=ilkGun(year,month);
+  const ayAdi=new Date(year,month,1).toLocaleString("tr-TR",{month:"long",year:"numeric"});
+  const gk=(d)=>gKey(year,month,d);
+
+  function gunAc(day){
+    const m=gunler[gk(day)];
+    setSecili(day);
+    setMSaat(m?.saat||8);
+    setMTip(m?.tip||(haftaSonu(year,month,day)?"yuzde100":"yuzde50"));
+  }
+
+  function kaydet(){
+    if(!secili)return;
+    const yeni={...gunler,[gk(secili)]:{tip:mTip,saat:mTip==="calismadam"?0:mSaat}};
+    setGunler(yeni);kaydetLS(yeni);setSecili(null);
+  }
+
+  function sil(){
+    if(!secili)return;
+    const yeni={...gunler};delete yeni[gk(secili)];
+    setGunler(yeni);kaydetLS(yeni);setSecili(null);
+  }
+
+  function disaAktar(){
+    const a=document.createElement("a");
+    a.href=URL.createObjectURL(new Blob([JSON.stringify(gunler,null,2)],{type:"application/json"}));
+    a.download=`mesai-${new Date().toISOString().slice(0,10)}.json`;
+    a.click();
+  }
+
+  function iceAktar(e){
+    const f=e.target.files[0];if(!f)return;
+    const r=new FileReader();
+    r.onload=ev=>{try{const v=JSON.parse(ev.target.result);setGunler(v);kaydetLS(v);}catch{alert("Geçersiz dosya!");}};
+    r.readAsText(f);e.target.value="";
+  }
+
+  function ayGec(d){
+    let m=month+d,y=year;
+    if(m<0){m=11;y--;}if(m>11){m=0;y++;}
+    setMonth(m);setYear(y);
+  }
+
+  const hesap=useMemo(()=>{
+    let toplam=0,y50s=0,y100s=0,y50u=0,y100u=0,cGun=0,dus=0;
+    const gh={};
+    for(let d=1;d<=daysInMonth;d++){
+      const k=gk(d),kayit=gunler[k];if(!kayit)continue;
+      if(kayit.tip==="calismadam"){
+        gh[k]={ucret:-GUNLUK_MAAS,saat:0,tip:"calismadam"};
+        toplam-=GUNLUK_MAAS;dus+=GUNLUK_MAAS;cGun++;continue;
+      }
+      const tip=TIPLER[kayit.tip];
+      const ucret=SAATLIK_UCRET*tip.carpan*kayit.saat;
+      gh[k]={ucret,saat:kayit.saat,tip:kayit.tip};toplam+=ucret;
+      if(kayit.tip==="yuzde50"){y50s+=kayit.saat;y50u+=ucret;}
+      if(kayit.tip==="yuzde100"){y100s+=kayit.saat;y100u+=ucret;}
+    }
+    return{toplam,gh,y50s,y100s,y50u,y100u,cGun,dus};
+  },[gunler,year,month,daysInMonth,GUNLUK_MAAS,SAATLIK_UCRET]);
+
+  const hakEdis=MAAS+hesap.toplam;
+
+  if(yukl)return(
+    <div style={{minHeight:"100vh",background:"#0f172a",display:"flex",alignItems:"center",justifyContent:"center",flexDirection:"column",gap:16}}>
+      <div style={{width:40,height:40,border:"3px solid #334155",borderTop:"3px solid #0ea5e9",borderRadius:"50%",animation:"spin .8s linear infinite"}}/>
+      <div style={{color:"#64748b",fontSize:14}}>Yükleniyor...</div>
+    </div>
+  );
+
+  if(ayarAc)return(
+    <AyarlarEkrani ayar={ayarlar} onKaydet={ayarlariKaydet} onGeri={()=>setAyarAc(false)}/>
+  );
+
+  return(
+    <div style={{minHeight:"100vh",background:"linear-gradient(135deg,#0f172a,#1e293b)",fontFamily:"'Segoe UI',sans-serif",color:"#e2e8f0",paddingBottom:60}}>
+
+      {bildi&&(
+        <div style={{position:"fixed",bottom:20,right:16,zIndex:9999,padding:"10px 16px",borderRadius:10,
+          background:bildi==="ok"?"#16a34a22":"#ef444422",
+          border:`1px solid ${bildi==="ok"?"#16a34a88":"#ef444488"}`,
+          color:bildi==="ok"?"#4ade80":"#ef4444",
+          fontSize:13,fontWeight:700,boxShadow:"0 4px 20px #00000060",animation:"fadeIn .2s ease"}}>
+          {bildi==="ok"?"✓ Kaydedildi":"✗ Hata"}
+        </div>
+      )}
+
+      {/* Header */}
+      <div style={{background:"linear-gradient(90deg,#1e40af,#0ea5e9)",padding:"24px 20px 18px"}}>
+        <div style={{maxWidth:500,margin:"0 auto"}}>
+          <div style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start"}}>
+            <div>
+              <div style={{fontSize:10,letterSpacing:3,textTransform:"uppercase",opacity:.7,marginBottom:3}}>Mesai Takip</div>
+              <div style={{fontSize:21,fontWeight:800}}>Maaş &amp; Mesai</div>
+            </div>
+            <button onClick={()=>setAyarAc(true)}
+              style={{background:"#ffffff20",border:"1px solid #ffffff35",color:"#fff",borderRadius:12,padding:"9px 16px",fontSize:14,fontWeight:700,cursor:"pointer",marginTop:4}}>
+              ⚙️ Ayarlar
+            </button>
+          </div>
+          <div style={{marginTop:12,display:"flex",gap:18,flexWrap:"wrap"}}>
+            {[["Maaş",fmt(MAAS)+" ₺"],["Günlük",fmt(GUNLUK_MAAS)+" ₺"],["Saatlik",fmt(SAATLIK_UCRET)+" ₺"]].map(([l,v])=>(
+              <div key={l}><div style={{fontSize:10,opacity:.65}}>{l}</div><div style={{fontSize:16,fontWeight:700}}>{v}</div></div>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      <div style={{maxWidth:500,margin:"0 auto",padding:"0 14px"}}>
+
+        {/* Ay navigasyon */}
+        <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",margin:"22px 0 14px"}}>
+          <button onClick={()=>ayGec(-1)} style={navBtn}>&#8592;</button>
+          <span style={{fontSize:18,fontWeight:700}}>{ayAdi}</span>
+          <button onClick={()=>ayGec(1)} style={navBtn}>&#8594;</button>
+        </div>
+
+        {/* Gün isimleri */}
+        <div style={{display:"grid",gridTemplateColumns:"repeat(7,1fr)",gap:3,marginBottom:3}}>
+          {["Pzt","Sal","Çar","Per","Cum","Cmt","Paz"].map(g=>(
+            <div key={g} style={{textAlign:"center",fontSize:10,fontWeight:700,opacity:.4,padding:"3px 0"}}>{g}</div>
+          ))}
+        </div>
+
+        {/* Takvim */}
+        <div style={{display:"grid",gridTemplateColumns:"repeat(7,1fr)",gap:3}}>
+          {Array.from({length:startOffset}).map((_,i)=><div key={"e"+i}/>)}
+          {Array.from({length:daysInMonth}).map((_,i)=>{
+            const day=i+1,k=gk(day),kayit=gunler[k];
+            const hg=haftaSonu(year,month,day),bugun=k===todayKey;
+            const gh=hesap.gh[k];
+            const renk=kayit?TIPLER[kayit.tip]?.renk:null;
+            const calismadi=kayit?.tip==="calismadam";
+            return(
+              <div key={day} onClick={()=>gunAc(day)}
+                style={{borderRadius:9,padding:"7px 3px 5px",minHeight:62,
+                  background:calismadi?"#1e293b":kayit?`${renk}22`:hg?"#1e293b":"#0f172a",
+                  border:bugun?"2px solid #38bdf8":calismadi?"1.5px dashed #475569":kayit?`1.5px solid ${renk}88`:"1.5px solid #334155",
+                  cursor:"pointer",display:"flex",flexDirection:"column",alignItems:"center",
+                  opacity:calismadi?0.55:1,transition:"transform .1s",userSelect:"none"}}
+                onTouchStart={e=>e.currentTarget.style.transform="scale(0.93)"}
+                onTouchEnd={e=>e.currentTarget.style.transform="scale(1)"}>
+                <span style={{fontSize:12,fontWeight:bugun?800:600,
+                  color:bugun?"#38bdf8":calismadi?"#64748b":hg?"#94a3b8":"#e2e8f0",
+                  textDecoration:calismadi?"line-through":"none"}}>{day}</span>
+                {calismadi&&<>
+                  <span style={{fontSize:8,color:"#64748b",marginTop:2,fontWeight:700}}>İzin</span>
+                  <span style={{fontSize:8,color:"#ef4444",fontWeight:700}}>-{fmt(GUNLUK_MAAS).split(",")[0]}₺</span>
+                </>}
+                {kayit&&!calismadi&&<>
+                  <span style={{fontSize:8,fontWeight:700,color:renk,marginTop:2}}>{TIPLER[kayit.tip]?.label}</span>
+                  <span style={{fontSize:8,color:"#94a3b8"}}>{kayit.saat}s</span>
+                  {gh&&<span style={{fontSize:8,color:renk,fontWeight:700}}>+{fmt(gh.ucret).split(",")[0]}₺</span>}
+                </>}
+              </div>
+            );
+          })}
+        </div>
+
+        {/* Özet kartlar */}
+        <div style={{marginTop:18,display:"grid",gridTemplateColumns:"1fr 1fr",gap:12}}>
+          {[
+            {b:"%50 Mesai",saat:hesap.y50s,ucret:hesap.y50u,renk:"#f59e0b"},
+            {b:"%100 Mesai",saat:hesap.y100s,ucret:hesap.y100u,renk:"#ef4444"},
+          ].map(({b,saat,ucret,renk})=>(
+            <div key={b} style={{background:`${renk}11`,border:`1.5px solid ${renk}44`,borderRadius:12,padding:"14px 16px"}}>
+              <div style={{fontSize:10,color:renk,fontWeight:700,letterSpacing:1,textTransform:"uppercase",marginBottom:6}}>{b}</div>
+              <div style={{fontSize:19,fontWeight:900,color:"#e2e8f0"}}>{fmt(ucret)} ₺</div>
+              <div style={{fontSize:11,color:"#64748b",marginTop:2}}>{saat} saat</div>
+            </div>
+          ))}
+        </div>
+
+        {/* Toplam hak ediş */}
+        <div style={{marginTop:12,background:"linear-gradient(135deg,#1e40af22,#0ea5e922)",border:"1.5px solid #0ea5e944",borderRadius:14,padding:"16px 18px"}}>
+          <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",flexWrap:"wrap",gap:10}}>
+            <div>
+              <div style={{fontSize:10,opacity:.6,letterSpacing:1,textTransform:"uppercase"}}>Toplam Hak Ediş</div>
+              <div style={{fontSize:12,color:"#94a3b8",marginTop:5,lineHeight:1.9}}>
+                {fmt(MAAS)} ₺ maaş<br/>
+                {hesap.y50u+hesap.y100u>0&&<span style={{color:"#38bdf8"}}>+ {fmt(hesap.y50u+hesap.y100u)} ₺ mesai<br/></span>}
+                {hesap.dus>0&&<span style={{color:"#ef4444"}}>- {fmt(hesap.dus)} ₺ ({hesap.cGun} gün izin)</span>}
+              </div>
+            </div>
+            <div style={{fontSize:26,fontWeight:900,color:"#38bdf8"}}>{fmt(hakEdis)} ₺</div>
+          </div>
+        </div>
+
+        {/* Limit barlar */}
+        <div style={{marginTop:12,display:"grid",gridTemplateColumns:"1fr 1fr",gap:12}}>
+          {[
+            {label:"%50 Mesai",kul:hesap.y50s,lim:ayarlar.limit50,renk:"#f59e0b"},
+            {label:"%100 Mesai",kul:hesap.y100s,lim:ayarlar.limit100,renk:"#ef4444"},
+          ].map(({label,kul,lim,renk})=>{
+            const yp=Math.min(100,(kul/lim)*100);
+            return(
+              <div key={label} style={{background:"#1e293b",border:"1.5px solid #334155",borderRadius:12,padding:"12px 14px"}}>
+                <div style={{fontSize:10,color:"#64748b",marginBottom:6}}>{label}</div>
+                <div style={{display:"flex",justifyContent:"space-between",fontSize:11,marginBottom:5}}>
+                  <span style={{color:renk,fontWeight:700}}>{kul}s</span>
+                  <span style={{color:"#475569"}}>/ {lim}s</span>
+                </div>
+                <div style={{background:"#0f172a",borderRadius:99,height:6,overflow:"hidden"}}>
+                  <div style={{width:`${yp}%`,background:renk,height:"100%",borderRadius:99,transition:"width .4s",boxShadow:`0 0 8px ${renk}88`}}/>
+                </div>
+                <div style={{fontSize:10,color:"#475569",marginTop:4}}>
+                  {lim-kul>0?`${(lim-kul).toFixed(1)}s kaldı`:"Limit doldu"}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+
+        {/* Yedekleme */}
+        <div style={{marginTop:14,background:"#1e293b",border:"1.5px solid #334155",borderRadius:14,padding:"14px",marginBottom:20}}>
+          <div style={{fontSize:10,color:"#64748b",letterSpacing:1,textTransform:"uppercase",marginBottom:10}}>Veri Yedekleme</div>
+          <div style={{display:"flex",gap:10}}>
+            <button onClick={disaAktar}
+              style={{flex:1,padding:"12px",borderRadius:10,background:"#0ea5e922",border:"1.5px solid #0ea5e966",color:"#38bdf8",fontWeight:800,fontSize:13,cursor:"pointer"}}>
+              Yedek Al
+            </button>
+            <label style={{flex:1,padding:"12px",borderRadius:10,background:"#16a34a22",border:"1.5px solid #16a34a66",color:"#4ade80",fontWeight:800,fontSize:13,cursor:"pointer",textAlign:"center"}}>
+              Yedeği Yükle
+              <input type="file" accept=".json" onChange={iceAktar} style={{display:"none"}}/>
+            </label>
+          </div>
+        </div>
+
+      </div>
+
+      {/* Gün Modalı */}
+      {secili&&(
+        <div onClick={()=>setSecili(null)}
+          style={{position:"fixed",inset:0,background:"#00000092",display:"flex",alignItems:"center",justifyContent:"center",zIndex:999,backdropFilter:"blur(4px)",padding:"20px"}}>
+          <div onClick={e=>e.stopPropagation()}
+            style={{background:"#1e293b",border:"1.5px solid #334155",borderRadius:20,padding:"24px",width:"100%",maxWidth:360,boxShadow:"0 24px 80px #00000080"}}>
+            <div style={{fontSize:17,fontWeight:800,marginBottom:4}}>{secili} {ayAdi}</div>
+            <div style={{fontSize:12,color:"#64748b",marginBottom:16}}>
+              {haftaSonu(year,month,secili)?"Hafta sonu":"Hafta içi"}
+            </div>
+
+            <div style={{marginBottom:14}}>
+              <div style={{fontSize:10,letterSpacing:1,opacity:.5,marginBottom:8}}>MESAİ TİPİ</div>
+              <div style={{display:"flex",gap:8,flexWrap:"wrap"}}>
+                {Object.entries(TIPLER).map(([k,v])=>(
+                  <button key={k} onClick={()=>setMTip(k)} style={{
+                    padding:"8px 14px",borderRadius:8,fontSize:12,fontWeight:700,cursor:"pointer",
+                    border:mTip===k?`2px solid ${v.renk}`:"1.5px solid #334155",
+                    background:mTip===k?`${v.renk}22`:"transparent",
+                    color:mTip===k?v.renk:"#94a3b8"}}>
+                    {v.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {mTip!=="calismadam"&&(
+              <div style={{marginBottom:16}}>
+                <div style={{fontSize:10,letterSpacing:1,opacity:.5,marginBottom:8}}>MESAİ SAATİ</div>
+                <div style={{display:"flex",alignItems:"center",gap:12}}>
+                  <button onClick={()=>setMSaat(s=>Math.max(.5,s-.5))} style={saatBtn}>−</button>
+                  <span style={{fontSize:22,fontWeight:900,minWidth:46,textAlign:"center"}}>{mSaat}s</span>
+                  <button onClick={()=>setMSaat(s=>Math.min(24,s+.5))} style={saatBtn}>+</button>
+                </div>
+                <div style={{marginTop:8,fontSize:12,color:"#64748b"}}>
+                  Tahmini: <span style={{color:"#38bdf8",fontWeight:700}}>
+                    +{fmt(SAATLIK_UCRET*TIPLER[mTip].carpan*mSaat)} ₺
+                  </span>
+                </div>
+              </div>
+            )}
+
+            {mTip==="calismadam"&&(
+              <div style={{marginBottom:16,padding:"12px",background:"#ef444411",borderRadius:10,border:"1px solid #ef444433"}}>
+                <div style={{fontSize:12,color:"#ef4444",fontWeight:700}}>Yevmiye Düşüşü</div>
+                <div style={{fontSize:20,fontWeight:900,color:"#ef4444",marginTop:4}}>
+                  - {fmt(GUNLUK_MAAS)} ₺
+                </div>
+                <div style={{fontSize:11,color:"#94a3b8",marginTop:2}}>Bu gün maaştan düşülecek</div>
+              </div>
+            )}
+
+            <div style={{display:"flex",gap:8}}>
+              <button onClick={kaydet}
+                style={{flex:1,padding:"12px",borderRadius:10,background:"linear-gradient(90deg,#1e40af,#0ea5e9)",color:"#fff",fontWeight:800,fontSize:14,border:"none",cursor:"pointer"}}>
+                Kaydet
+              </button>
+              {gunler[gk(secili)]&&(
+                <button onClick={sil}
+                  style={{padding:"12px 14px",borderRadius:10,background:"#ef444422",color:"#ef4444",fontWeight:700,fontSize:13,border:"1.5px solid #ef444444",cursor:"pointer"}}>
+                  Sil
+                </button>
+              )}
+              <button onClick={()=>setSecili(null)}
+                style={{padding:"12px 14px",borderRadius:10,background:"transparent",color:"#64748b",fontWeight:700,fontSize:13,border:"1.5px solid #334155",cursor:"pointer"}}>
+                İptal
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById("root")).render(<App/>);
+</script>
+</body>
+</html>
